@@ -54,48 +54,44 @@ export class BudgetRepository {
     this.db = db;
   }
 
-  transaction(fn) {
-    this.db.exec('BEGIN');
-    try {
-      const result = fn();
-      this.db.exec('COMMIT');
-      return result;
-    } catch (error) {
-      try {
-        this.db.exec('ROLLBACK');
-      } catch {
-        // Ignore rollback failures so the original error surfaces.
-      }
-      throw error;
-    }
+  async all(sql, params = []) {
+    return (await this.db.query(sql, params)).rows;
+  }
+
+  async one(sql, params = []) {
+    return (await this.db.query(sql, params)).rows[0] ?? null;
+  }
+
+  async transaction(fn) {
+    return this.db.transaction(fn);
   }
 
   /** Active periods first, then archived history, newest first inside each. */
-  getBudgets() {
-    return this.db
-      .prepare('SELECT * FROM budgets ORDER BY archived ASC, id DESC')
-      .all()
-      .map(mapBudget);
+  async getBudgets() {
+    const rows = await this.all(
+      'SELECT * FROM budgets ORDER BY archived ASC, id DESC',
+    );
+    return rows.map(mapBudget);
   }
 
-  getBudget(id) {
-    const row = this.db.prepare('SELECT * FROM budgets WHERE id = ?').get(id);
+  async getBudget(id) {
+    const row = await this.one('SELECT * FROM budgets WHERE id = ?', [id]);
     return row ? mapBudget(row) : null;
   }
 
   /** The newest period that is still open for editing. */
-  getActiveBudget() {
-    const row = this.db
-      .prepare('SELECT * FROM budgets WHERE archived = 0 ORDER BY id DESC LIMIT 1')
-      .get();
+  async getActiveBudget() {
+    const row = await this.one(
+      'SELECT * FROM budgets WHERE archived = 0 ORDER BY id DESC LIMIT 1',
+    );
     return row ? mapBudget(row) : null;
   }
 
   /** The leftover money of the active period, or null when none exists. */
-  getCarryOver() {
-    const budget = this.getActiveBudget();
+  async getCarryOver() {
+    const budget = await this.getActiveBudget();
     if (!budget) return null;
-    const spent = this.totalExpenses(budget.id);
+    const spent = await this.totalExpenses(budget.id);
     return { amount: budget.income - spent, fromTitle: budget.title };
   }
 
@@ -103,101 +99,103 @@ export class BudgetRepository {
    * Creates a period. If another period is still active, its leftover money is
    * added to the new income and the old period is archived.
    */
-  createBudget({ title, startDate, endDate, income }) {
-    return this.transaction(() => {
+  async createBudget({ title, startDate, endDate, income }) {
+    return this.transaction(async () => {
       let finalIncome = income;
-      const active = this.getActiveBudget();
+      const active = await this.getActiveBudget();
 
       if (active) {
-        finalIncome += active.income - this.totalExpenses(active.id);
-        this.db
-          .prepare('UPDATE budgets SET archived = 1 WHERE id = ?')
-          .run(active.id);
+        finalIncome += active.income - (await this.totalExpenses(active.id));
+        await this.db.query(
+          'UPDATE budgets SET archived = 1 WHERE id = ?',
+          [active.id],
+        );
       }
 
       const finalTitle =
         title && title.trim() ? title.trim() : dateRange(startDate, endDate);
-      const info = this.db
-        .prepare(
-          'INSERT INTO budgets (title, startDate, endDate, income, archived) ' +
-            'VALUES (?, ?, ?, ?, 0)',
-        )
-        .run(finalTitle, startDate, endDate, finalIncome);
-      return Number(info.lastInsertRowid);
+      const row = await this.one(
+        'INSERT INTO budgets (title, "startDate", "endDate", income, archived) ' +
+          'VALUES (?, ?, ?, ?, 0) RETURNING id',
+        [finalTitle, startDate, endDate, finalIncome],
+      );
+      return Number(row.id);
     });
   }
 
   /** Edits an active period. Archived periods are read-only. */
-  updateBudget(id, { title, startDate, endDate, income }) {
-    const current = this.getBudget(id);
+  async updateBudget(id, { title, startDate, endDate, income }) {
+    const current = await this.getBudget(id);
     if (!current) throw new AppError(404, 'Rekap tidak ditemukan.');
     if (current.archived) throw new AppError(409, 'Rekap arsip tidak bisa diubah.');
 
-    this.db
-      .prepare(
-        'UPDATE budgets SET title = ?, startDate = ?, endDate = ?, income = ? ' +
-          'WHERE id = ? AND archived = 0',
-      )
-      .run(title, startDate, endDate, income, id);
+    await this.db.query(
+      'UPDATE budgets SET title = ?, "startDate" = ?, "endDate" = ?, income = ? ' +
+        'WHERE id = ? AND archived = 0',
+      [title, startDate, endDate, income, id],
+    );
   }
 
   /** Adds a top-up income to an active period. */
-  addIncome(id, amount) {
-    this.db
-      .prepare('UPDATE budgets SET income = income + ? WHERE id = ? AND archived = 0')
-      .run(amount, id);
+  async addIncome(id, amount) {
+    await this.db.query(
+      'UPDATE budgets SET income = income + ? WHERE id = ? AND archived = 0',
+      [amount, id],
+    );
   }
 
   /** Expenses are removed by the foreign key cascade. */
-  deleteBudget(id) {
-    this.db.prepare('DELETE FROM budgets WHERE id = ?').run(id);
+  async deleteBudget(id) {
+    await this.db.query('DELETE FROM budgets WHERE id = ?', [id]);
   }
 
-  getExpenses(budgetId) {
-    return this.db
-      .prepare('SELECT * FROM expenses WHERE budgetId = ? ORDER BY date DESC, id DESC')
-      .all(budgetId)
-      .map((row) => ({
-        id: Number(row.id),
-        budgetId: Number(row.budgetId),
-        name: row.name,
-        amount: Number(row.amount),
-        date: row.date,
-      }));
+  async getExpenses(budgetId) {
+    const rows = await this.all(
+      'SELECT * FROM expenses WHERE "budgetId" = ? ORDER BY date DESC, id DESC',
+      [budgetId],
+    );
+    return rows.map((row) => ({
+      id: Number(row.id),
+      budgetId: Number(row.budgetId),
+      name: row.name,
+      amount: Number(row.amount),
+      date: row.date,
+    }));
   }
 
-  createExpense({ budgetId, name, amount, date }) {
-    const budget = this.getBudget(budgetId);
+  async createExpense({ budgetId, name, amount, date }) {
+    const budget = await this.getBudget(budgetId);
     if (!budget) throw new AppError(404, 'Rekap tidak ditemukan.');
     if (budget.archived) throw new AppError(409, 'Rekap arsip tidak bisa diubah.');
 
-    const info = this.db
-      .prepare('INSERT INTO expenses (budgetId, name, amount, date) VALUES (?, ?, ?, ?)')
-      .run(budgetId, name, amount, date);
-    return Number(info.lastInsertRowid);
+    const row = await this.one(
+      'INSERT INTO expenses ("budgetId", name, amount, date) ' +
+        'VALUES (?, ?, ?, ?) RETURNING id',
+      [budgetId, name, amount, date],
+    );
+    return Number(row.id);
   }
 
-  deleteExpense(id) {
-    const row = this.db
-      .prepare('SELECT budgetId FROM expenses WHERE id = ?')
-      .get(id);
+  async deleteExpense(id) {
+    const row = await this.one(
+      'SELECT "budgetId" FROM expenses WHERE id = ?',
+      [id],
+    );
     if (!row) return;
 
-    const budget = this.getBudget(Number(row.budgetId));
+    const budget = await this.getBudget(Number(row.budgetId));
     if (!budget) return;
     if (budget.archived) throw new AppError(409, 'Rekap arsip tidak bisa diubah.');
 
-    this.db.prepare('DELETE FROM expenses WHERE id = ?').run(id);
+    await this.db.query('DELETE FROM expenses WHERE id = ?', [id]);
   }
 
   /** Total spent per period, keyed by budget id. */
-  getExpenseTotals() {
-    const rows = this.db
-      .prepare(
-        'SELECT budgetId, COALESCE(SUM(amount), 0) AS total ' +
-          'FROM expenses GROUP BY budgetId',
-      )
-      .all();
+  async getExpenseTotals() {
+    const rows = await this.all(
+      'SELECT "budgetId", COALESCE(SUM(amount), 0) AS total ' +
+        'FROM expenses GROUP BY "budgetId"',
+    );
     const totals = {};
     for (const row of rows) {
       totals[Number(row.budgetId)] = Number(row.total);
@@ -206,13 +204,13 @@ export class BudgetRepository {
   }
 
   /** Everything the app stores, ready to be encoded as JSON. */
-  exportData() {
-    const budgets = this.db
-      .prepare('SELECT * FROM budgets ORDER BY startDate ASC, id ASC')
-      .all();
-    const expenses = this.db
-      .prepare('SELECT * FROM expenses ORDER BY date ASC, id ASC')
-      .all();
+  async exportData() {
+    const budgets = await this.all(
+      'SELECT * FROM budgets ORDER BY "startDate" ASC, id ASC',
+    );
+    const expenses = await this.all(
+      'SELECT * FROM expenses ORDER BY date ASC, id ASC',
+    );
 
     const expensesByBudget = new Map();
     for (const expense of expenses) {
@@ -241,13 +239,13 @@ export class BudgetRepository {
   }
 
   /** Reads a backup and reports which periods conflict, without writing. */
-  inspectBackup(raw) {
+  async inspectBackup(raw) {
     const budgets = parseBackup(raw);
     const conflicts = [];
     let newBudgets = 0;
 
     for (const budget of budgets) {
-      const existing = this.findBudget(
+      const existing = await this.findBudget(
         budget.title,
         budget.startDate,
         budget.endDate,
@@ -257,9 +255,10 @@ export class BudgetRepository {
         continue;
       }
 
-      const localExpenses = this.db
-        .prepare('SELECT name, amount, date FROM expenses WHERE budgetId = ?')
-        .all(existing.id);
+      const localExpenses = await this.all(
+        'SELECT name, amount, date FROM expenses WHERE "budgetId" = ?',
+        [existing.id],
+      );
 
       conflicts.push({
         key: backupConflictKey(
@@ -287,13 +286,13 @@ export class BudgetRepository {
    * Adds every period of a backup file. Periods that already exist (same title
    * and dates) are handled according to `strategy`.
    */
-  importData(raw, { strategy = 'skip', useBackupIncomeFor = [] } = {}) {
+  async importData(raw, { strategy = 'skip', useBackupIncomeFor = [] } = {}) {
     if (!CONFLICT_STRATEGIES.includes(strategy)) {
       throw new AppError(400, 'Strategi impor tidak dikenal.');
     }
 
     const budgets = parseBackup(raw);
-    const keepFlags = this.getActiveBudget() === null;
+    const keepFlags = (await this.getActiveBudget()) === null;
     const incomeKeys = new Set(useBackupIncomeFor ?? []);
     let imported = 0;
     let skipped = 0;
@@ -301,9 +300,9 @@ export class BudgetRepository {
     let replaced = 0;
     let insertedExpenses = 0;
 
-    this.transaction(() => {
+    await this.transaction(async () => {
       for (const budget of budgets) {
-        const existing = this.findBudget(
+        const existing = await this.findBudget(
           budget.title,
           budget.startDate,
           budget.endDate,
@@ -319,24 +318,30 @@ export class BudgetRepository {
 
           if (strategy === 'merge') {
             if (incomeKeys.has(budget.key)) {
-              this.db
-                .prepare('UPDATE budgets SET income = ? WHERE id = ?')
-                .run(budget.income, existingId);
+              await this.db.query(
+                'UPDATE budgets SET income = ? WHERE id = ?',
+                [budget.income, existingId],
+              );
             }
-            insertedExpenses += this.mergeExpenses(existingId, budget.expenses);
+            insertedExpenses += await this.mergeExpenses(
+              existingId,
+              budget.expenses,
+            );
             merged++;
             continue;
           }
 
           // replace: keep the local row (and its archived state), swap content.
-          this.db
-            .prepare('UPDATE budgets SET income = ? WHERE id = ?')
-            .run(budget.income, existingId);
-          this.db
-            .prepare('DELETE FROM expenses WHERE budgetId = ?')
-            .run(existingId);
+          await this.db.query('UPDATE budgets SET income = ? WHERE id = ?', [
+            budget.income,
+            existingId,
+          ]);
+          await this.db.query(
+            'DELETE FROM expenses WHERE "budgetId" = ?',
+            [existingId],
+          );
           for (const expense of budget.expenses) {
-            this.insertExpense(existingId, expense);
+            await this.insertExpense(existingId, expense);
             insertedExpenses++;
           }
           replaced++;
@@ -344,21 +349,20 @@ export class BudgetRepository {
         }
 
         const isArchived = !keepFlags || budget.archived === 1;
-        const info = this.db
-          .prepare(
-            'INSERT INTO budgets (title, startDate, endDate, income, archived) ' +
-              'VALUES (?, ?, ?, ?, ?)',
-          )
-          .run(
+        const row = await this.one(
+          'INSERT INTO budgets (title, "startDate", "endDate", income, archived) ' +
+            'VALUES (?, ?, ?, ?, ?) RETURNING id',
+          [
             budget.title,
             budget.startDate,
             budget.endDate,
             budget.income,
             isArchived ? 1 : 0,
-          );
-        const budgetId = Number(info.lastInsertRowid);
+          ],
+        );
+        const budgetId = Number(row.id);
         for (const expense of budget.expenses) {
-          this.insertExpense(budgetId, expense);
+          await this.insertExpense(budgetId, expense);
           insertedExpenses++;
         }
         imported++;
@@ -374,19 +378,19 @@ export class BudgetRepository {
     };
   }
 
-  findBudget(title, startDate, endDate) {
-    return this.db
-      .prepare(
-        'SELECT * FROM budgets WHERE title = ? AND startDate = ? AND endDate = ? ' +
-          'LIMIT 1',
-      )
-      .get(title, startDate, endDate);
+  async findBudget(title, startDate, endDate) {
+    return this.one(
+      'SELECT * FROM budgets WHERE title = ? AND "startDate" = ? AND "endDate" = ? ' +
+        'LIMIT 1',
+      [title, startDate, endDate],
+    );
   }
 
-  mergeExpenses(budgetId, expenses) {
-    const localRows = this.db
-      .prepare('SELECT name, amount, date FROM expenses WHERE budgetId = ?')
-      .all(budgetId);
+  async mergeExpenses(budgetId, expenses) {
+    const localRows = await this.all(
+      'SELECT name, amount, date FROM expenses WHERE "budgetId" = ?',
+      [budgetId],
+    );
     const remaining = localExpenseCounts(localRows);
     let inserted = 0;
 
@@ -397,24 +401,24 @@ export class BudgetRepository {
         remaining.set(key, available - 1);
         continue;
       }
-      this.insertExpense(budgetId, expense);
+      await this.insertExpense(budgetId, expense);
       inserted++;
     }
     return inserted;
   }
 
-  insertExpense(budgetId, expense) {
-    this.db
-      .prepare('INSERT INTO expenses (budgetId, name, amount, date) VALUES (?, ?, ?, ?)')
-      .run(budgetId, expense.name, expense.amount, expense.date);
+  async insertExpense(budgetId, expense) {
+    await this.db.query(
+      'INSERT INTO expenses ("budgetId", name, amount, date) VALUES (?, ?, ?, ?)',
+      [budgetId, expense.name, expense.amount, expense.date],
+    );
   }
 
-  totalExpenses(budgetId) {
-    const row = this.db
-      .prepare(
-        'SELECT COALESCE(SUM(amount), 0) AS total FROM expenses WHERE budgetId = ?',
-      )
-      .get(budgetId);
+  async totalExpenses(budgetId) {
+    const row = await this.one(
+      'SELECT COALESCE(SUM(amount), 0) AS total FROM expenses WHERE "budgetId" = ?',
+      [budgetId],
+    );
     return Number(row.total);
   }
 }

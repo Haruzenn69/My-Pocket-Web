@@ -15,12 +15,12 @@ dengan tampilan kawaii pastel yang sama.
 - 💾 Backup & restore JSON dengan pilihan **Lewati / Gabungkan / Ganti**
 - 🎨 Mode terang/gelap/sistem + pilihan warna aksen
 - 🌸 Latar dekoratif kawaii dan format Rupiah/tanggal Indonesia
-- 🔒 Offline-first: data hanya tersimpan di server lokal (SQLite)
+- 🔒 Data tersimpan di SQLite lokal atau PostgreSQL (mis. Supabase)
 
 ## 🛠️ Teknologi
 
 - [Express 5](https://expressjs.com)
-- `node:sqlite` bawaan Node.js (tanpa dependensi native)
+- SQLite via `node:sqlite` (lokal) atau PostgreSQL via `pg` (Supabase/Railway)
 - PDFKit untuk ekspor PDF
 - HTML, CSS, dan JavaScript murni untuk antarmuka
 
@@ -48,8 +48,24 @@ Variabel lingkungan opsional:
 | Variabel | Arti | Default |
 | --- | --- | --- |
 | `PORT` | Port server | `3000` |
-| `MY_POCKET_DB` | Lokasi file database | `data/my_pocket_stable.db` |
-| `MY_POCKET_DATA_DIR` | Folder data | `data/` |
+| `DATABASE_URL` | Connection string PostgreSQL/Supabase | _(kosong)_ |
+| `MY_POCKET_DB` | Lokasi file SQLite (bila tanpa `DATABASE_URL`) | `data/my_pocket_stable.db` |
+| `MY_POCKET_DATA_DIR` | Folder data SQLite | `data/` |
+| `PG_POOL_MAX` | Ukuran pool koneksi PostgreSQL | `5` |
+
+### Memakai Supabase / PostgreSQL
+
+Set `DATABASE_URL` ke connection string dari dashboard Supabase (gunakan
+**Connection Pooler**, port `6543`, agar aman di Railway):
+
+```bash
+DATABASE_URL="postgresql://postgres.xxxx:PASSWORD@aws-0-region.pooler.supabase.com:6543/postgres"
+```
+
+Skema tabel (`budgets`, `expenses`) dibuat otomatis saat server pertama kali
+jalan. Untuk SSL, koneksi memakai `ssl` kecuali URL berisi `sslmode=disable`.
+Tanpa `DATABASE_URL`, aplikasi tetap memakai SQLite lokal sehingga pengembangan
+dan test tidak butuh database eksternal.
 
 ## 🧪 Pengujian
 
@@ -65,7 +81,7 @@ serta strategi konflik impor.
 ```text
 server.js            # Express app + REST API
 src/
-├── db.js            # Skema SQLite (kompatibel dengan aplikasi Flutter)
+├── db.js            # Adapter SQLite + PostgreSQL (Supabase)
 ├── repository.js    # Logika rekap, pengeluaran, backup, konflik
 ├── pdf.js           # Generator laporan PDF
 ├── dates.js         # Format tanggal & Rupiah (id_ID)
@@ -103,7 +119,8 @@ data/                # Database SQLite (dibuat otomatis, di-gitignore)
 Nominal disimpan sebagai **bilangan bulat Rupiah** agar perhitungan sisa dan
 carry-over tidak bergeser karena pembulatan floating-point. Skema database sama
 dengan aplikasi Flutter (v4): tabel `budgets` dan `expenses` dengan foreign key
-cascade.
+cascade. Skema yang sama dipakai baik di SQLite maupun PostgreSQL; tabel Postgres
+dibuat otomatis oleh `src/db.js`.
 
 Backup diekspor sebagai JSON versi `1` (`rekap-mypocket-YYYY-MM-DD.json`) dan
 bisa diimpor kembali, termasuk dari/ke aplikasi Flutter.
