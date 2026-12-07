@@ -67,6 +67,24 @@ jalan. Untuk SSL, koneksi memakai `ssl` kecuali URL berisi `sslmode=disable`.
 Tanpa `DATABASE_URL`, aplikasi tetap memakai SQLite lokal sehingga pengembangan
 dan test tidak butuh database eksternal.
 
+### Deploy ke Railway
+
+1. Push repo ini ke GitHub, lalu buat project baru di Railway dari repo tersebut.
+2. Di tab **Variables**, set `DATABASE_URL` ke connection string Supabase (Connection
+   Pooler, port `6543`). Tanpa ini, data tersimpan di filesystem ephemeral
+   Railway dan hilang setiap redeploy.
+3. Railway otomatis mendeteksi `engines.node` (>=24) dan menjalankan `npm start`.
+   File `.node-version` dan `railway.json` sudah disertakan untuk memastikan
+   versi Node dan healthcheck `/api/health`.
+4. Cek log: harus muncul `Database (postgres): ...` dan `My Pocket Web berjalan`.
+   Jika muncul `ECONNREFUSED` / SSL error, periksa kembali `DATABASE_URL`
+   (user, password, host pooler, port `6543`).
+
+> Catatan: dependency `@supabase/supabase-js` tidak diperlukan untuk koneksi
+> database. Aplikasi memakai `pg` langsung ke Postgres Supabase. Tambahkan
+> `@supabase/supabase-js` hanya jika Anda ingin memakai fitur Supabase lain
+> (Auth/Storage/Realtime).
+
 ## 🧪 Pengujian
 
 ```bash
