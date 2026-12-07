@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="id" data-theme="light" data-accent="kawaii">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#FFF8EE" />
+    <meta
+      name="description"
+      content="My Pocket — pencatatan keuangan personal per periode."
+    />
+    <title>My Pocket · Dashboard Keuangan</title>
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div class="kawaii-bg" aria-hidden="true">
+      <svg viewBox="0 0 400 800" preserveAspectRatio="xMidYMid slice">
+        <path
+          class="shape peach"
+          d="M248 -16 C336 -80 440 32 416 192 C400 352 312 288 280 176 C248 64 192 16 248 -16 Z"
+        />
+        <path
+          class="shape lavender"
+          d="M-96 256 C-8 192 64 272 48 368 C32 464 -40 448 -88 384 Z"
+        />
+        <circle class="shape mint" cx="416" cy="696" r="128" />
+        <path
+          class="shape squiggle"
+          d="M-20 720 C40 656 80 752 128 688 C168 640 192 720 232 664"
+        />
+        <path
+          class="shape butter"
+          d="M344 120 L350 98 L356 120 L378 126 L356 132 L350 154 L344 132 L322 126 Z"
+        />
+        <path
+          class="shape butter small"
+          d="M40 160 L44 146 L48 160 L62 164 L48 168 L44 182 L40 168 L26 164 Z"
+        />
+        <path
+          class="shape sky"
+          d="M320 500 L323 490 L326 500 L336 503 L326 506 L323 516 L320 506 L310 503 Z"
+        />
+        <circle class="shape sky" cx="72" cy="496" r="5" />
+        <circle class="shape sky" cx="96" cy="552" r="5" />
+        <circle class="shape sky" cx="360" cy="400" r="5" />
+        <path
+          class="shape heart"
+          d="M184 68 C172 46 152 58 184 86 C216 58 196 46 184 68 Z"
+        />
+      </svg>
+    </div>
+
+    <main id="app"></main>
+    <div id="modal-root"></div>
+    <div id="toast-root" class="toast-root" aria-live="polite"></div>
+
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>
